@@ -1,0 +1,20 @@
+# Node dependencies
+**/node_modules/
+
+# Environment files
+codegraph-backend/.env
+codegraph-frontend/.env.local
+codegraph-backend/src/data/users.json
+codegraph-backend/src/data/evaluations.json
+
+# Build outputs
+**/.next/
+**/dist/
+**/build/
+
+# Logs
+**/*.log
+
+# OS/editor
+.DS_Store
+Thumbs.db

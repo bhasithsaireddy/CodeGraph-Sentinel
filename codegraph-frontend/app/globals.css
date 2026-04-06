@@ -1,0 +1,100 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+:root {
+  --paper: 248, 244, 236;
+  --ink: 15, 23, 42;
+}
+
+body {
+  margin: 0;
+  min-height: 100vh;
+  color: rgb(var(--ink));
+  font-family: var(--font-sora), sans-serif;
+  background:
+    radial-gradient(circle at 14% 12%, rgba(13, 148, 136, 0.2), transparent 34%),
+    radial-gradient(circle at 86% 9%, rgba(245, 158, 11, 0.2), transparent 36%),
+    linear-gradient(150deg, #f8f4ec 0%, #efe6d6 52%, #f7f0e4 100%);
+  background-attachment: fixed;
+}
+
+::selection {
+  background: rgba(217, 119, 6, 0.25);
+}
+
+.ambient-backdrop {
+  pointer-events: none;
+  position: fixed;
+  inset: 0;
+  z-index: 0;
+  opacity: 0.72;
+  background-image:
+    linear-gradient(to right, rgba(15, 23, 42, 0.06) 1px, transparent 1px),
+    linear-gradient(to bottom, rgba(15, 23, 42, 0.06) 1px, transparent 1px);
+  background-size: 46px 46px;
+  mask-image: radial-gradient(circle at center, black 32%, transparent 88%);
+}
+
+.surface-card {
+  @apply rounded-2xl border border-slate-900/10 bg-white/80 p-6 backdrop-blur-sm;
+  box-shadow: 0 22px 48px -32px rgba(15, 23, 42, 0.55);
+}
+
+.border-intense {
+  border-color: rgba(15, 23, 42, 0.22);
+}
+
+.stat-chip {
+  @apply rounded-xl border border-slate-900/10 bg-white px-3 py-2 text-sm text-slate-700;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+}
+
+.stat-chip strong {
+  color: rgb(15, 23, 42);
+  font-weight: 700;
+}
+
+.mono-text {
+  font-family: var(--font-mono), monospace;
+  font-size: 0.86em;
+  letter-spacing: 0.01em;
+}
+
+.soft-divider {
+  margin: 1.1rem 0;
+  height: 1px;
+  width: 100%;
+  background: linear-gradient(90deg, rgba(148, 163, 184, 0.05) 0%, rgba(15, 23, 42, 0.28) 50%, rgba(148, 163, 184, 0.05) 100%);
+}
+
+.animate-rise {
+  animation: rise-in 560ms cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+@keyframes rise-in {
+  from {
+    opacity: 0;
+    transform: translateY(18px) scale(0.99);
+  }
+
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+@media (max-width: 768px) {
+  .surface-card {
+    @apply p-5;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .animate-rise {
+    animation: none;
+  }
+}
