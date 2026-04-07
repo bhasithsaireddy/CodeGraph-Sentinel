@@ -8,13 +8,17 @@ const helmet = require('helmet');
 const rateLimit = require('express-rate-limit');
 
 const authRoutes = require('./routes/authRoutes');
+const docsRoutes = require('./routes/docsRoutes');
 const githubRoutes = require('./routes/githubRoutes');
+const i18nRoutes = require('./routes/i18nRoutes');
 const ragRoutes = require('./routes/ragRoutes');
 const evalRoutes = require('./routes/evalRoutes');
 const metricsRoutes = require('./routes/metricsRoutes');
 const { requireAuth } = require('./middleware/authMiddleware');
 const { attachRequestContext } = require('./middleware/requestContext');
+const { errorHandler, notFoundHandler } = require('./middleware/errorHandler');
 const neo4jService = require('./services/neo4jService');
+const logger = require('./utils/logger');
 
 const app = express();
 
@@ -76,29 +80,26 @@ app.get('/api/health', async (req, res) => {
   });
 });
 
+app.use('/api/docs', docsRoutes);
+app.get('/api/docs.json', (req, res) => {
+  res.redirect(302, '/api/docs/json');
+});
+app.use('/api/i18n', i18nRoutes);
 app.use('/api/auth', authLimiter, authRoutes);
 app.use('/api/metrics', metricsRoutes);
 app.use('/api/github', requireAuth, githubRoutes);
 app.use('/api/rag', requireAuth, ragLimiter, ragRoutes);
 app.use('/api/eval', requireAuth, evalRoutes);
 
-app.use((err, req, res, next) => {
-  const statusCode = err.statusCode || 500;
-  const payload = {
-    error: err.message || 'Unexpected server error',
-    requestId: req.requestId
-  };
-
-  if (process.env.NODE_ENV !== 'production' && err.stack) {
-    payload.stack = err.stack;
-  }
-
-  res.status(statusCode).json(payload);
-});
+app.use(notFoundHandler);
+app.use(errorHandler);
 
 const PORT = Number(process.env.PORT) || 5000;
 const server = app.listen(PORT, () => {
-  console.log(`Server running on http://localhost:${PORT}`);
+  logger.info('server_started', {
+    port: PORT,
+    url: `http://localhost:${PORT}`
+  });
 });
 
 let shuttingDown = false;
@@ -109,14 +110,14 @@ async function shutdown(signal) {
   }
 
   shuttingDown = true;
-  console.log(`${signal} received. Shutting down gracefully...`);
+  logger.info('server_shutdown_started', { signal });
 
   server.close(async () => {
     try {
       await neo4jService.closeConnection();
       process.exit(0);
     } catch (error) {
-      console.error('Error during shutdown:', error.message);
+      logger.error('server_shutdown_failed', { signal, error });
       process.exit(1);
     }
   });

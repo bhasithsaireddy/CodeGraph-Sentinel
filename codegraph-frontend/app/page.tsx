@@ -1,16 +1,134 @@
 'use client';
 
 import { useEffect, useMemo, useRef, useState } from 'react';
+import ChatHistory from './components/ChatHistory';
+import EvalDashboard from './components/EvalDashboard';
 import QueryInput from './components/QueryInput';
 import RepoInput from './components/RepoInput';
+import ResponseRenderer from './components/ResponseRenderer';
+import TranslatedText from './components/TranslatedText';
+import { DEFAULT_LANGUAGE_CODE, LANGUAGE_OPTIONS } from './lib/languages';
+import { translateTexts } from './lib/translation';
 
 const API_URL = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:5000';
 const CHAT_STORAGE_KEY = 'codegraph.chatState.v1';
 const AUTH_TOKEN_STORAGE_KEY = 'codegraph.auth.token.v1';
 const AUTH_USER_STORAGE_KEY = 'codegraph.auth.user.v1';
+const LANGUAGE_STORAGE_KEY = 'codegraph.ui.language.v1';
 const MAX_MESSAGES_PER_CHAT = 50;
 const INGESTION_POLL_MS = 1400;
 const INGESTION_TIMEOUT_MS = 12 * 60 * 1000;
+
+const UI_COPY = {
+  appBadge: 'CodeGraph Sentinel',
+  appTitle: 'Enterprise Graph RAG Workspace',
+  appDescription:
+    'Load a GitHub repository, ingest structure into Neo4j, and ask natural language questions with graph-aware answers.',
+  backendUrlLabel: 'Your backend base URL is',
+  signedInAs: 'Signed in as',
+  roleLabel: 'Role',
+  signOut: 'Sign out',
+  signInPrompt: 'Sign in to enable protected repo indexing and team-grade traces.',
+  secureSignIn: 'Secure Sign In',
+  authDescription: 'Authentication is now required for RAG queries, ingestion jobs, and evaluation runs.',
+  login: 'Login',
+  register: 'Register',
+  fullNamePlaceholder: 'Full name',
+  emailPlaceholder: 'Email',
+  passwordPlaceholder: 'Password',
+  signIn: 'Sign in',
+  createAccount: 'Create account',
+  working: 'Working...',
+  languageSelector: 'Language',
+  languageHelper: 'Switch the workspace between English and supported Indian languages.',
+  loadRepositoryTitle: '1. Load repository',
+  loadRepositoryDescription:
+    'Enter any public repo. After metadata loads, ingestion runs automatically to build graph nodes and relationships.',
+  ownerLabel: 'Repository Owner',
+  repoLabel: 'Repository Name',
+  ownerPlaceholder: 'facebook',
+  repoPlaceholder: 'react',
+  loadRepositoryButton: 'Load repository',
+  loadingRepositoryButton: 'Loading repository...',
+  fetchingRepo: 'Fetching repository metadata...',
+  buildingGraph: 'Building graph in Neo4j...',
+  viewerCannotIngest: 'Viewer role can load repository metadata but cannot run ingestion jobs.',
+  repositorySnapshot: 'Repository snapshot',
+  noDescription: 'No description available for this repository.',
+  languageStat: 'Language',
+  starsStat: 'Stars',
+  forksStat: 'Forks',
+  branchStat: 'Branch',
+  topDiscoveredFiles: 'Top discovered files',
+  graphIngestionSummary: 'Graph ingestion summary',
+  discoveredFiles: 'Discovered files',
+  processedFiles: 'Processed files',
+  functionsStat: 'Functions',
+  classesStat: 'Classes',
+  failedFiles: 'Failed files',
+  callsStat: 'Calls',
+  notebookFiles: 'Notebook files',
+  previousChats: 'Previous chats',
+  exportActive: 'Export active',
+  previousChatsDescription: 'Open any earlier conversation instantly.',
+  searchChatsPlaceholder: 'Search title, repo, or messages',
+  savedConversations: 'Saved conversations',
+  noMatchingChats: 'No matching chats found.',
+  renameLabel: 'Rename',
+  deleteLabel: 'Delete',
+  messagesLabel: 'messages',
+  askQuestionsTitle: '2. Ask graph-aware questions',
+  newChat: 'New chat',
+  askQuestionsDescription: 'Query the ingested repository with Groq using graph context from Neo4j.',
+  chatsForPrefix: 'Chats for',
+  noChatsForRepo: 'No chats yet for this repository.',
+  loadRepoToQuery: 'Load a repository first to enable question answering.',
+  askAboutPrefix: 'Ask about',
+  queryPlaceholder: 'Example: Which files define the most classes and functions?',
+  askQuestion: 'Ask question',
+  analyzing: 'Analyzing...',
+  retryLast: 'Retry last',
+  stop: 'Stop',
+  conversationTitle: '3. Conversation',
+  noMessagesYet: 'No messages in this chat yet. Ask your first question.',
+  resultPanel: 'Result panel',
+  resultPanelDescription: 'Load a repository and start a chat to see your conversation history here.',
+  assistantThinking: 'Assistant is analyzing your question...',
+  youLabel: 'You',
+  assistantLabel: 'Assistant',
+  assistantErrorLabel: 'Assistant (error)',
+  confidenceLabel: 'Confidence',
+  modelLabel: 'Model',
+  retrievalLabel: 'Retrieval',
+  topScoreLabel: 'top score',
+  topCitationsLabel: 'Top citations',
+  contextUsedLabel: 'Context used',
+  evaluationTitle: 'Evaluation dashboard',
+  addCase: 'Add case',
+  runSuite: 'Run suite',
+  running: 'Running...',
+  evaluationDescription: 'Track groundedness with benchmark cases, confidence trends, and pass rate over time.',
+  loadingEvaluation: 'Loading evaluation data...',
+  casesLabel: 'Cases',
+  recordedRuns: 'Recorded runs',
+  latestRun: 'Latest run',
+  repoShortLabel: 'Repo',
+  passRateLabel: 'Pass rate',
+  avgConfidenceLabel: 'Avg confidence',
+  avgLatencyLabel: 'Avg latency',
+  passedLabel: 'passed',
+  yesLabel: 'yes',
+  noLabel: 'no',
+  citationsLabel: 'citations',
+  keywordHitLabel: 'keyword hit',
+  generationStopped: 'Generation stopped by user.',
+  signInToContinue: 'Please sign in to continue.',
+  signInToQuery: 'Please sign in to query repositories.',
+  evalViewerDenied: 'Viewer role cannot run evaluation suites. Ask an admin/member account.',
+  evalCaseViewerDenied: 'Viewer role cannot create evaluation cases.'
+} as const;
+
+type UiCopyKey = keyof typeof UI_COPY;
 
 type AuthUser = {
   id: string;
@@ -89,6 +207,7 @@ type ConfidenceInfo = {
 type RagResponse = {
   question: string;
   repo: string;
+  languageCode?: string;
   entities: string[];
   fileHints?: string[];
   retrievalDiagnostics?: {
@@ -109,6 +228,7 @@ type ChatMessage = {
   role: 'user' | 'assistant';
   content: string;
   createdAt: string;
+  languageCode?: string;
   model?: string;
   graphContext?: string;
   citations?: Citation[];
@@ -146,6 +266,7 @@ type ChatThread = {
   id: string;
   repo: string;
   title: string;
+  languageCode?: string;
   createdAt: string;
   updatedAt: string;
   messages: ChatMessage[];
@@ -225,11 +346,11 @@ async function requestJson<T>(url: string, init: RequestInit): Promise<T> {
   return parsedBody as T;
 }
 
-async function postJson<T>(url: string, payload: unknown): Promise<T> {
-  return postJsonWithToken<T>(url, payload);
+async function postJson<T>(url: string, payload: unknown, signal?: AbortSignal): Promise<T> {
+  return postJsonWithToken<T>(url, payload, undefined, signal);
 }
 
-async function postJsonWithToken<T>(url: string, payload: unknown, token?: string): Promise<T> {
+async function postJsonWithToken<T>(url: string, payload: unknown, token?: string, signal?: AbortSignal): Promise<T> {
   const headers: HeadersInit = {
     'Content-Type': 'application/json'
   };
@@ -241,7 +362,8 @@ async function postJsonWithToken<T>(url: string, payload: unknown, token?: strin
   return requestJson<T>(url, {
     method: 'POST',
     headers,
-    body: JSON.stringify(payload)
+    body: JSON.stringify(payload),
+    signal
   });
 }
 
@@ -387,7 +509,7 @@ function parseSseBlock(rawBlock: string): { event: string; payload: unknown } | 
 }
 
 async function streamRagQuery(
-  payload: { question: string; repo: string },
+  payload: { question: string; repo: string; languageCode?: string },
   handlers: StreamQueryHandlers
 ): Promise<void> {
   const response = await fetch(`${API_URL}/api/rag/query-stream`, {
@@ -492,6 +614,8 @@ export default function Home() {
   const [authPassword, setAuthPassword] = useState('');
   const [isAuthLoading, setIsAuthLoading] = useState(false);
   const [authError, setAuthError] = useState<string | null>(null);
+  const [selectedLanguageCode, setSelectedLanguageCode] = useState(DEFAULT_LANGUAGE_CODE);
+  const [uiText, setUiText] = useState<Record<UiCopyKey, string>>(UI_COPY);
 
   const [repoInfo, setRepoInfo] = useState<RepoInfo | null>(null);
   const [files, setFiles] = useState<RepoFile[]>([]);
@@ -516,6 +640,7 @@ export default function Home() {
   const currentRole = authUser?.role || 'member';
   const canIngest = currentRole === 'admin' || currentRole === 'member';
   const canRunEvaluation = currentRole === 'admin' || currentRole === 'member';
+  const t = (key: UiCopyKey) => uiText[key] || UI_COPY[key];
 
   const topFiles = useMemo(() => files.slice(0, 8), [files]);
   const repoThreads = useMemo(
@@ -584,6 +709,61 @@ export default function Home() {
       // Ignore invalid auth payloads and continue with clean state.
     }
   }, []);
+
+  useEffect(() => {
+    if (typeof window === 'undefined') {
+      return;
+    }
+
+    const stored = window.localStorage.getItem(LANGUAGE_STORAGE_KEY);
+    if (stored && LANGUAGE_OPTIONS.some((item) => item.code === stored)) {
+      setSelectedLanguageCode(stored);
+    }
+  }, []);
+
+  useEffect(() => {
+    if (typeof window === 'undefined') {
+      return;
+    }
+
+    window.localStorage.setItem(LANGUAGE_STORAGE_KEY, selectedLanguageCode);
+  }, [selectedLanguageCode]);
+
+  useEffect(() => {
+    let cancelled = false;
+
+    async function loadUiTranslations() {
+      if (selectedLanguageCode === DEFAULT_LANGUAGE_CODE) {
+        setUiText(UI_COPY);
+        return;
+      }
+
+      try {
+        const translated = await translateTexts(
+          Object.values(UI_COPY),
+          DEFAULT_LANGUAGE_CODE,
+          selectedLanguageCode
+        );
+
+        if (cancelled) {
+          return;
+        }
+
+        const nextEntries = Object.keys(UI_COPY).map((key, index) => [key, translated[index] || Object.values(UI_COPY)[index]]);
+        setUiText(Object.fromEntries(nextEntries) as Record<UiCopyKey, string>);
+      } catch {
+        if (!cancelled) {
+          setUiText(UI_COPY);
+        }
+      }
+    }
+
+    void loadUiTranslations();
+
+    return () => {
+      cancelled = true;
+    };
+  }, [selectedLanguageCode]);
 
   useEffect(() => {
     if (typeof window === 'undefined') {
@@ -700,7 +880,7 @@ export default function Home() {
 
   const requireAuthToken = () => {
     if (!authToken) {
-      throw new Error('Please sign in to continue.');
+      throw new Error(t('signInToContinue'));
     }
 
     return authToken;
@@ -762,7 +942,7 @@ export default function Home() {
     }
 
     if (!canRunEvaluation) {
-      setEvalError('Viewer role cannot run evaluation suites. Ask an admin/member account.');
+      setEvalError(t('evalViewerDenied'));
       return;
     }
 
@@ -794,7 +974,7 @@ export default function Home() {
     }
 
     if (!canRunEvaluation) {
-      setEvalError('Viewer role cannot create evaluation cases.');
+      setEvalError(t('evalCaseViewerDenied'));
       return;
     }
 
@@ -844,6 +1024,7 @@ export default function Home() {
       id: createId('chat'),
       repo,
       title: `Chat ${existingCount + 1}`,
+      languageCode: selectedLanguageCode,
       createdAt: now,
       updatedAt: now,
       messages: []
@@ -887,6 +1068,7 @@ export default function Home() {
         return {
           ...thread,
           title: nextTitle,
+          languageCode: message.role === 'user' ? message.languageCode : thread.languageCode,
           updatedAt: new Date().toISOString(),
           messages: nextMessages
         };
@@ -985,7 +1167,7 @@ export default function Home() {
       if (!canIngest) {
         setIngestionSummary(null);
         setIngestionJob(null);
-        setError('Viewer role can load repository metadata but cannot run ingestion jobs.');
+        setError(t('viewerCannotIngest'));
         return;
       }
 
@@ -1019,7 +1201,7 @@ export default function Home() {
     }
 
     if (!authToken) {
-      setError('Please sign in to query repositories.');
+      setError(t('signInToQuery'));
       return;
     }
 
@@ -1029,7 +1211,8 @@ export default function Home() {
       id: createId('msg_user'),
       role: 'user',
       content: question,
-      createdAt: new Date().toISOString()
+      createdAt: new Date().toISOString(),
+      languageCode: selectedLanguageCode
     };
     appendMessage(threadId, userMessage);
 
@@ -1039,7 +1222,8 @@ export default function Home() {
       role: 'assistant',
       content: '',
       createdAt: new Date().toISOString(),
-      sourceQuestion: question
+      sourceQuestion: question,
+      languageCode: selectedLanguageCode
     });
 
     const abortController = new AbortController();
@@ -1048,30 +1232,40 @@ export default function Home() {
 
     setIsQuerying(true);
     try {
-      await streamRagQuery(
-        {
-          question,
-          repo: selectedRepo
-        },
-        {
-          signal: abortController.signal,
-          token: authToken,
-          onToken: (token) => {
-            updateMessage(threadId, assistantMessageId, (message) => ({
-              ...message,
-              content: `${message.content}${token}`
-            }));
+      if (selectedLanguageCode === DEFAULT_LANGUAGE_CODE) {
+        await streamRagQuery(
+          {
+            question,
+            repo: selectedRepo,
+            languageCode: selectedLanguageCode
           },
-          onFinal: (payload) => {
-            finalPayload = payload;
+          {
+            signal: abortController.signal,
+            token: authToken,
+            onToken: (token) => {
+              updateMessage(threadId, assistantMessageId, (message) => ({
+                ...message,
+                content: `${message.content}${token}`
+              }));
+            },
+            onFinal: (payload) => {
+              finalPayload = payload;
+            }
           }
-        }
-      );
+        );
+      } else {
+        finalPayload = await postJsonWithToken<RagResponse>(`${API_URL}/api/rag/query`, {
+          question,
+          repo: selectedRepo,
+          languageCode: selectedLanguageCode
+        }, authToken, abortController.signal);
+      }
 
       if (finalPayload) {
         updateMessage(threadId, assistantMessageId, (message) => ({
           ...message,
           content: finalPayload?.answer || message.content,
+          languageCode: finalPayload?.languageCode || selectedLanguageCode,
           model: finalPayload?.model,
           graphContext: String(finalPayload?.graphContext || '').slice(0, 20000),
           citations: finalPayload?.citations || [],
@@ -1084,6 +1278,7 @@ export default function Home() {
         updateMessage(threadId, assistantMessageId, (message) => ({
           ...message,
           content: message.content || 'No response was returned by the stream.',
+          languageCode: selectedLanguageCode,
           isError: !message.content
         }));
       }
@@ -1095,7 +1290,7 @@ export default function Home() {
           const hasText = message.content.trim().length > 0;
           return {
             ...message,
-            content: hasText ? `${message.content}\n\n[Generation stopped by user.]` : 'Generation stopped by user.',
+            content: hasText ? `${message.content}\n\n[${t('generationStopped')}]` : t('generationStopped'),
             isError: !hasText
           };
         });
@@ -1105,6 +1300,7 @@ export default function Home() {
           return {
             ...message,
             content: hasText ? `${message.content}\n\n[Error: ${normalizedError.message}]` : normalizedError.message,
+            languageCode: DEFAULT_LANGUAGE_CODE,
             isError: true
           };
         });
@@ -1152,6 +1348,7 @@ export default function Home() {
           ? {
               ...item,
               title: nextTitle,
+              languageCode: selectedLanguageCode,
               updatedAt: new Date().toISOString()
             }
           : item
@@ -1256,14 +1453,13 @@ export default function Home() {
       <div className="relative mx-auto max-w-7xl px-4 pt-10 sm:px-8 sm:pt-14">
         <header className="surface-card border-intense animate-rise">
           <div className="inline-flex items-center gap-3 rounded-full border border-slate-900/20 bg-white/70 px-4 py-1.5 text-xs font-semibold uppercase tracking-[0.2em] text-slate-700">
-            CodeGraph Sentinel
+            {t('appBadge')}
           </div>
           <h1 className="mt-5 text-4xl font-semibold tracking-tight text-slate-900 sm:text-5xl">
-            Enterprise Graph RAG Workspace
+            {t('appTitle')}
           </h1>
           <p className="mt-4 max-w-3xl text-sm leading-7 text-slate-700 sm:text-base">
-            Load a GitHub repository, ingest structure into Neo4j, and ask natural language questions with graph-aware answers.
-            Your backend base URL is <span className="mono-text">{API_URL}</span>.
+            {t('appDescription')} {t('backendUrlLabel')} <span className="mono-text">{API_URL}</span>.
           </p>
 
           <div className="mt-5 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-slate-900/10 bg-white/65 px-4 py-3">
@@ -1271,30 +1467,49 @@ export default function Home() {
               <>
                 <div>
                   <p className="text-sm text-slate-700">
-                    Signed in as <span className="font-semibold text-slate-900">{authUser.name}</span> ({authUser.email})
+                    {t('signedInAs')} <span className="font-semibold text-slate-900">{authUser.name}</span> ({authUser.email})
                   </p>
-                  <p className="mt-1 text-xs uppercase tracking-[0.14em] text-slate-600">Role: {currentRole}</p>
+                  <p className="mt-1 text-xs uppercase tracking-[0.14em] text-slate-600">{t('roleLabel')}: {currentRole}</p>
                 </div>
                 <button
                   type="button"
                   onClick={handleSignOut}
                   className="rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-semibold uppercase tracking-[0.12em] text-slate-700 transition hover:bg-slate-50"
                 >
-                  Sign out
+                  {t('signOut')}
                 </button>
               </>
             ) : (
-              <p className="text-sm text-slate-700">Sign in to enable protected repo indexing and team-grade traces.</p>
+              <p className="text-sm text-slate-700">{t('signInPrompt')}</p>
             )}
+          </div>
+          <div className="mt-4 rounded-xl border border-slate-900/10 bg-white/65 px-4 py-3">
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div>
+                <p className="text-sm font-semibold text-slate-900">{t('languageSelector')}</p>
+                <p className="mt-1 text-xs text-slate-600">{t('languageHelper')}</p>
+              </div>
+              <select
+                value={selectedLanguageCode}
+                onChange={(event) => setSelectedLanguageCode(event.target.value)}
+                className="rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-800 outline-none transition focus:border-cyan-600 focus:ring-2 focus:ring-cyan-200"
+              >
+                {LANGUAGE_OPTIONS.map((language) => (
+                  <option key={language.code} value={language.code}>
+                    {language.label}
+                  </option>
+                ))}
+              </select>
+            </div>
           </div>
         </header>
 
         {!authUser || !authToken ? (
           <section className="mt-8">
             <article className="surface-card mx-auto max-w-2xl animate-rise" style={{ animationDelay: '100ms' }}>
-              <h2 className="text-2xl font-semibold text-slate-900">Secure Sign In</h2>
+              <h2 className="text-2xl font-semibold text-slate-900">{t('secureSignIn')}</h2>
               <p className="mt-2 text-sm text-slate-700">
-                Authentication is now required for RAG queries, ingestion jobs, and evaluation runs.
+                {t('authDescription')}
               </p>
 
               <div className="mt-5 flex gap-2">
@@ -1307,7 +1522,7 @@ export default function Home() {
                       : 'border-slate-300 bg-white text-slate-700 hover:bg-slate-50'
                   }`}
                 >
-                  Login
+                  {t('login')}
                 </button>
                 <button
                   type="button"
@@ -1318,7 +1533,7 @@ export default function Home() {
                       : 'border-slate-300 bg-white text-slate-700 hover:bg-slate-50'
                   }`}
                 >
-                  Register
+                  {t('register')}
                 </button>
               </div>
 
@@ -1327,7 +1542,7 @@ export default function Home() {
                   <input
                     value={authName}
                     onChange={(event) => setAuthName(event.target.value)}
-                    placeholder="Full name"
+                    placeholder={t('fullNamePlaceholder')}
                     className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-800 outline-none transition focus:border-cyan-600 focus:ring-2 focus:ring-cyan-200"
                   />
                 )}
@@ -1335,7 +1550,7 @@ export default function Home() {
                 <input
                   value={authEmail}
                   onChange={(event) => setAuthEmail(event.target.value)}
-                  placeholder="Email"
+                  placeholder={t('emailPlaceholder')}
                   type="email"
                   className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-800 outline-none transition focus:border-cyan-600 focus:ring-2 focus:ring-cyan-200"
                 />
@@ -1343,7 +1558,7 @@ export default function Home() {
                 <input
                   value={authPassword}
                   onChange={(event) => setAuthPassword(event.target.value)}
-                  placeholder="Password"
+                  placeholder={t('passwordPlaceholder')}
                   type="password"
                   className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-800 outline-none transition focus:border-cyan-600 focus:ring-2 focus:ring-cyan-200"
                 />
@@ -1354,13 +1569,17 @@ export default function Home() {
                   disabled={isAuthLoading}
                   className="inline-flex items-center justify-center rounded-xl bg-cyan-700 px-4 py-2.5 text-sm font-semibold tracking-wide text-white transition hover:bg-cyan-600 disabled:cursor-not-allowed disabled:bg-slate-400"
                 >
-                  {isAuthLoading ? 'Working...' : authMode === 'login' ? 'Sign in' : 'Create account'}
+                  {isAuthLoading ? t('working') : authMode === 'login' ? t('signIn') : t('createAccount')}
                 </button>
 
                 {authError && (
-                  <p className="rounded-lg border border-red-300 bg-red-50 px-3 py-2 text-sm text-red-700">
-                    {authError}
-                  </p>
+                  <TranslatedText
+                    text={authError}
+                    sourceLanguageCode="en-IN"
+                    targetLanguageCode={selectedLanguageCode}
+                    as="p"
+                    className="rounded-lg border border-red-300 bg-red-50 px-3 py-2 text-sm text-red-700"
+                  />
                 )}
               </div>
             </article>
@@ -1369,18 +1588,27 @@ export default function Home() {
         <section className="mt-8 grid gap-6 lg:grid-cols-[1.08fr_0.92fr]">
           <div className="space-y-6">
             <article className="surface-card animate-rise" style={{ animationDelay: '90ms' }}>
-              <h2 className="text-xl font-semibold text-slate-900">1. Load repository</h2>
+              <h2 className="text-xl font-semibold text-slate-900">{t('loadRepositoryTitle')}</h2>
               <p className="mt-2 text-sm text-slate-700">
-                Enter any public repo. After metadata loads, ingestion runs automatically to build graph nodes and relationships.
+                {t('loadRepositoryDescription')}
               </p>
               <div className="mt-5">
-                <RepoInput onSubmit={handleLoadRepo} loading={isLoadingRepo || isIngesting} />
+                <RepoInput
+                  onSubmit={handleLoadRepo}
+                  loading={isLoadingRepo || isIngesting}
+                  ownerLabel={t('ownerLabel')}
+                  repoLabel={t('repoLabel')}
+                  ownerPlaceholder={t('ownerPlaceholder')}
+                  repoPlaceholder={t('repoPlaceholder')}
+                  buttonText={t('loadRepositoryButton')}
+                  loadingText={t('loadingRepositoryButton')}
+                />
               </div>
 
               {(isLoadingRepo || isIngesting) && (
                 <div className="mt-4 rounded-lg border border-cyan-200 bg-cyan-50 px-3 py-2">
                   <p className="text-sm font-medium text-cyan-800">
-                    {isLoadingRepo ? 'Fetching repository metadata...' : 'Building graph in Neo4j...'}
+                    {isLoadingRepo ? t('fetchingRepo') : t('buildingGraph')}
                   </p>
 
                   {isIngesting && ingestionJob && (
@@ -1394,42 +1622,50 @@ export default function Home() {
               )}
 
               {error && (
-                <p className="mt-4 rounded-lg border border-red-300 bg-red-50 px-3 py-2 text-sm text-red-700">
-                  {error}
-                </p>
+                <TranslatedText
+                  text={error}
+                  sourceLanguageCode="en-IN"
+                  targetLanguageCode={selectedLanguageCode}
+                  as="p"
+                  className="mt-4 rounded-lg border border-red-300 bg-red-50 px-3 py-2 text-sm text-red-700"
+                />
               )}
             </article>
 
             {repoInfo && (
               <article className="surface-card animate-rise" style={{ animationDelay: '150ms' }}>
-                <h3 className="text-lg font-semibold text-slate-900">Repository snapshot</h3>
+                <h3 className="text-lg font-semibold text-slate-900">{t('repositorySnapshot')}</h3>
                 <p className="mt-1 text-sm text-slate-700">{repoInfo.fullName}</p>
-                <p className="mt-4 text-sm text-slate-700">
-                  {repoInfo.description || 'No description available for this repository.'}
-                </p>
+                <TranslatedText
+                  text={repoInfo.description || t('noDescription')}
+                  sourceLanguageCode="en-IN"
+                  targetLanguageCode={selectedLanguageCode}
+                  as="p"
+                  className="mt-4 text-sm text-slate-700"
+                />
 
                 <div className="mt-5 grid gap-3 sm:grid-cols-2">
                   <div className="stat-chip">
-                    <span>Language</span>
+                    <span>{t('languageStat')}</span>
                     <strong>{repoInfo.language || 'N/A'}</strong>
                   </div>
                   <div className="stat-chip">
-                    <span>Stars</span>
+                    <span>{t('starsStat')}</span>
                     <strong>{formatNumber(repoInfo.stars)}</strong>
                   </div>
                   <div className="stat-chip">
-                    <span>Forks</span>
+                    <span>{t('forksStat')}</span>
                     <strong>{formatNumber(repoInfo.forks)}</strong>
                   </div>
                   <div className="stat-chip">
-                    <span>Branch</span>
+                    <span>{t('branchStat')}</span>
                     <strong>{repoInfo.defaultBranch}</strong>
                   </div>
                 </div>
 
                 {topFiles.length > 0 && (
                   <div className="mt-5 rounded-xl border border-slate-900/10 bg-white/70 p-4">
-                    <p className="text-xs font-semibold uppercase tracking-[0.16em] text-slate-700">Top discovered files</p>
+                    <p className="text-xs font-semibold uppercase tracking-[0.16em] text-slate-700">{t('topDiscoveredFiles')}</p>
                     <ul className="mt-3 space-y-2 text-sm text-slate-700">
                       {topFiles.map((file) => (
                         <li key={file.path} className="flex items-center justify-between gap-3">
@@ -1445,36 +1681,36 @@ export default function Home() {
 
             {ingestionSummary && (
               <article className="surface-card animate-rise" style={{ animationDelay: '200ms' }}>
-                <h3 className="text-lg font-semibold text-slate-900">Graph ingestion summary</h3>
+                <h3 className="text-lg font-semibold text-slate-900">{t('graphIngestionSummary')}</h3>
                 <div className="mt-4 grid gap-3 sm:grid-cols-2">
                   <div className="stat-chip">
-                    <span>Discovered files</span>
+                    <span>{t('discoveredFiles')}</span>
                     <strong>{ingestionSummary.discoveredFiles}</strong>
                   </div>
                   <div className="stat-chip">
-                    <span>Processed files</span>
+                    <span>{t('processedFiles')}</span>
                     <strong>{ingestionSummary.processedFiles}</strong>
                   </div>
                   <div className="stat-chip">
-                    <span>Functions</span>
+                    <span>{t('functionsStat')}</span>
                     <strong>{ingestionSummary.entities.functions}</strong>
                   </div>
                   <div className="stat-chip">
-                    <span>Classes</span>
+                    <span>{t('classesStat')}</span>
                     <strong>{ingestionSummary.entities.classes}</strong>
                   </div>
                   <div className="stat-chip">
-                    <span>Failed files</span>
+                    <span>{t('failedFiles')}</span>
                     <strong>{ingestionSummary.failedFiles}</strong>
                   </div>
                   <div className="stat-chip">
-                    <span>Calls</span>
+                    <span>{t('callsStat')}</span>
                     <strong>{ingestionSummary.entities.calls || 0}</strong>
                   </div>
 
                   {typeof ingestionSummary.notebookFiles === 'number' && (
                     <div className="stat-chip">
-                      <span>Notebook files</span>
+                      <span>{t('notebookFiles')}</span>
                       <strong>{ingestionSummary.notebookFiles}</strong>
                     </div>
                   )}
@@ -1482,178 +1718,94 @@ export default function Home() {
               </article>
             )}
 
-            <article className="surface-card animate-rise" style={{ animationDelay: '240ms' }}>
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <h3 className="text-lg font-semibold text-slate-900">Evaluation dashboard</h3>
-                <div className="flex gap-2">
-                  <button
-                    type="button"
-                    onClick={handleAddEvaluationCase}
-                    disabled={!canRunEvaluation}
-                    className="rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-semibold tracking-wide text-slate-700 transition hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-50"
-                  >
-                    Add case
-                  </button>
-                  <button
-                    type="button"
-                    onClick={handleRunEvaluation}
-                    disabled={!selectedRepo || isEvalRunning || !canRunEvaluation}
-                    className="rounded-lg bg-cyan-700 px-3 py-1.5 text-xs font-semibold tracking-wide text-white transition hover:bg-cyan-600 disabled:cursor-not-allowed disabled:bg-slate-400"
-                  >
-                    {isEvalRunning ? 'Running...' : 'Run suite'}
-                  </button>
-                </div>
-              </div>
-
-              <p className="mt-2 text-sm text-slate-700">
-                Track groundedness with benchmark cases, confidence trends, and pass rate over time.
-              </p>
-
-              {isEvalLoading && <p className="mt-3 text-sm text-cyan-800">Loading evaluation data...</p>}
-
-              {evalError && (
-                <p className="mt-3 rounded-lg border border-red-300 bg-red-50 px-3 py-2 text-sm text-red-700">
-                  {evalError}
-                </p>
-              )}
-
-              <div className="mt-4 grid gap-3 sm:grid-cols-2">
-                <div className="stat-chip">
-                  <span>Cases</span>
-                  <strong>{evalCases.length}</strong>
-                </div>
-                <div className="stat-chip">
-                  <span>Recorded runs</span>
-                  <strong>{evalRuns.length}</strong>
-                </div>
-              </div>
-
-              {evalRuns.length > 0 && (
-                <div className="mt-4 rounded-xl border border-slate-900/10 bg-white/70 p-4">
-                  <p className="text-xs font-semibold uppercase tracking-[0.16em] text-slate-700">Latest run</p>
-                  <p className="mt-2 text-sm text-slate-800">
-                    Repo <span className="font-semibold">{evalRuns[0].repo}</span> • {formatTime(evalRuns[0].createdAt)}
-                  </p>
-
-                  <div className="mt-3 grid gap-2 sm:grid-cols-3">
-                    <div className="rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs text-slate-700">
-                      Pass rate: <span className="font-semibold">{Math.round(evalRuns[0].summary.passRate * 100)}%</span>
-                    </div>
-                    <div className="rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs text-slate-700">
-                      Avg confidence: <span className="font-semibold">{evalRuns[0].summary.avgConfidence}%</span>
-                    </div>
-                    <div className="rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs text-slate-700">
-                      Avg latency: <span className="font-semibold">{evalRuns[0].summary.avgLatencyMs}ms</span>
-                    </div>
-                  </div>
-
-                  <div className="mt-3 space-y-2">
-                    {evalRuns[0].results.slice(0, 6).map((result) => (
-                      <div
-                        key={`${evalRuns[0].id}_${result.caseId}`}
-                        className={`rounded-lg border px-3 py-2 ${
-                          result.passed ? 'border-emerald-300 bg-emerald-50' : 'border-red-300 bg-red-50'
-                        }`}
-                      >
-                        <p className="text-sm font-semibold text-slate-900">{result.name}</p>
-                        <p className="mt-1 text-xs text-slate-700">
-                          passed={result.passed ? 'yes' : 'no'} • confidence={result.confidenceScore}% • citations={result.citationCount}
-                          {typeof result.keywordHitRate === 'number' ? ` • keyword hit=${Math.round(result.keywordHitRate * 100)}%` : ''}
-                        </p>
-                        {result.error && <p className="mt-1 text-xs text-red-700">{result.error}</p>}
-                      </div>
-                    ))}
-                  </div>
-                </div>
-              )}
-            </article>
+            <EvalDashboard
+              canRunEvaluation={canRunEvaluation}
+              selectedRepo={selectedRepo}
+              isEvalLoading={isEvalLoading}
+              isEvalRunning={isEvalRunning}
+              evalCases={evalCases}
+              evalRuns={evalRuns}
+              evalError={evalError}
+              formatTime={formatTime}
+              onAddCase={handleAddEvaluationCase}
+              onRunSuite={handleRunEvaluation}
+              targetLanguageCode={selectedLanguageCode}
+              titleLabel={t('evaluationTitle')}
+              addCaseLabel={t('addCase')}
+              runSuiteLabel={t('runSuite')}
+              runningLabel={t('running')}
+              descriptionLabel={t('evaluationDescription')}
+              loadingLabel={t('loadingEvaluation')}
+              casesLabel={t('casesLabel')}
+              runsLabel={t('recordedRuns')}
+              latestRunLabel={t('latestRun')}
+              repoLabel={t('repoShortLabel')}
+              passRateLabel={t('passRateLabel')}
+              avgConfidenceLabel={t('avgConfidenceLabel')}
+              avgLatencyLabel={t('avgLatencyLabel')}
+              confidenceLabel={t('confidenceLabel')}
+              passedLabel={t('passedLabel')}
+              yesLabel={t('yesLabel')}
+              noLabel={t('noLabel')}
+              citationsLabel={t('citationsLabel')}
+              keywordHitLabel={t('keywordHitLabel')}
+            />
           </div>
 
           <div className="space-y-6 lg:sticky lg:top-8 lg:h-fit">
             <article className="surface-card animate-rise" style={{ animationDelay: '110ms' }}>
               <div className="flex flex-wrap items-center justify-between gap-2">
-                <h2 className="text-xl font-semibold text-slate-900">Previous chats</h2>
+                <h2 className="text-xl font-semibold text-slate-900">{t('previousChats')}</h2>
                 <button
                   type="button"
                   onClick={handleExportActiveChat}
                   disabled={!activeChat}
                   className="inline-flex items-center rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-semibold tracking-wide text-slate-700 transition hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-50"
                 >
-                  Export active
+                  {t('exportActive')}
                 </button>
               </div>
               <p className="mt-2 text-sm text-slate-700">
-                Open any earlier conversation instantly.
+                {t('previousChatsDescription')}
               </p>
 
               <input
                 value={chatSearch}
                 onChange={(event) => setChatSearch(event.target.value)}
-                placeholder="Search title, repo, or messages"
+                placeholder={t('searchChatsPlaceholder')}
                 className="mt-3 w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-800 outline-none transition focus:border-cyan-600 focus:ring-2 focus:ring-cyan-200"
               />
 
-              {filteredThreads.length > 0 ? (
-                <div className="mt-4 space-y-2">
-                  {filteredThreads.slice(0, 20).map((thread) => {
-                    const isActive = thread.id === activeChatId;
-
-                    return (
-                      <div
-                        key={thread.id}
-                        className={`w-full rounded-lg border px-3 py-2 text-left transition ${
-                          isActive
-                            ? 'border-cyan-600 bg-cyan-50'
-                            : 'border-slate-200 bg-white hover:border-slate-300 hover:bg-slate-50'
-                        }`}
-                      >
-                        <button type="button" onClick={() => handleOpenChat(thread)} className="w-full text-left">
-                          <p className="truncate text-sm font-semibold text-slate-900">{thread.title}</p>
-                          <p className="mt-1 truncate text-xs text-slate-600">{thread.repo}</p>
-                          <p className="mt-1 text-xs text-slate-500">
-                            {thread.messages.length} messages • {formatTime(thread.updatedAt)}
-                          </p>
-                        </button>
-
-                        <div className="mt-2 flex gap-2">
-                          <button
-                            type="button"
-                            onClick={() => handleRenameChat(thread)}
-                            className="rounded-md border border-slate-300 bg-white px-2.5 py-1 text-xs font-semibold text-slate-700 transition hover:bg-slate-50"
-                          >
-                            Rename
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => handleDeleteChat(thread)}
-                            className="rounded-md border border-red-300 bg-red-50 px-2.5 py-1 text-xs font-semibold text-red-700 transition hover:bg-red-100"
-                          >
-                            Delete
-                          </button>
-                        </div>
-                      </div>
-                    );
-                  })}
-                </div>
-              ) : (
-                <p className="mt-3 text-sm text-slate-600">No matching chats found.</p>
-              )}
+              <ChatHistory
+                title={t('savedConversations')}
+                threads={filteredThreads.slice(0, 20)}
+                activeChatId={activeChatId}
+                formatTime={formatTime}
+                onOpen={handleOpenChat}
+                onRename={handleRenameChat}
+                onDelete={handleDeleteChat}
+                emptyMessage={t('noMatchingChats')}
+                targetLanguageCode={selectedLanguageCode}
+                renameLabel={t('renameLabel')}
+                deleteLabel={t('deleteLabel')}
+                messagesLabel={t('messagesLabel')}
+              />
             </article>
 
             <article className="surface-card animate-rise" style={{ animationDelay: '120ms' }}>
               <div className="flex flex-wrap items-center justify-between gap-2">
-                <h2 className="text-xl font-semibold text-slate-900">2. Ask graph-aware questions</h2>
+                <h2 className="text-xl font-semibold text-slate-900">{t('askQuestionsTitle')}</h2>
                 <button
                   type="button"
                   onClick={handleCreateNewChat}
                   disabled={!selectedRepo || isQuerying}
                   className="inline-flex items-center rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-semibold tracking-wide text-slate-700 transition hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-50"
                 >
-                  New chat
+                  {t('newChat')}
                 </button>
               </div>
               <p className="mt-2 text-sm text-slate-700">
-                Query the ingested repository with Groq using graph context from Neo4j.
+                {t('askQuestionsDescription')}
               </p>
 
               {selectedRepo ? (
@@ -1665,151 +1817,79 @@ export default function Home() {
                     canRetry={Boolean(lastUserQuestion)}
                     onRetry={handleRetryLast}
                     onCancel={handleCancelQuery}
+                    labelPrefix={t('askAboutPrefix')}
+                    placeholder={t('queryPlaceholder')}
+                    askButtonText={t('askQuestion')}
+                    loadingText={t('analyzing')}
+                    retryText={t('retryLast')}
+                    stopText={t('stop')}
                   />
 
-                  <div className="mt-5 rounded-xl border border-slate-900/10 bg-white/70 p-3">
-                    <p className="text-xs font-semibold uppercase tracking-[0.16em] text-slate-700">
-                      Chats for {selectedRepo}
-                    </p>
-                    {repoThreads.length > 0 ? (
-                      <div className="mt-3 space-y-2">
-                        {repoThreads.map((thread) => {
-                          const isActive = thread.id === activeChatId;
-                          return (
-                            <button
-                              type="button"
-                              key={thread.id}
-                              onClick={() => setActiveChatId(thread.id)}
-                              className={`w-full rounded-lg border px-3 py-2 text-left transition ${
-                                isActive
-                                  ? 'border-cyan-600 bg-cyan-50'
-                                  : 'border-slate-200 bg-white hover:border-slate-300 hover:bg-slate-50'
-                              }`}
-                            >
-                              <p className="truncate text-sm font-semibold text-slate-900">{thread.title}</p>
-                              <p className="mt-1 text-xs text-slate-600">
-                                {thread.messages.length} messages • {formatTime(thread.updatedAt)}
-                              </p>
-                            </button>
-                          );
-                        })}
-                      </div>
-                    ) : (
-                      <p className="mt-2 text-sm text-slate-600">No chats yet for this repository.</p>
-                    )}
-                  </div>
+                  <ChatHistory
+                    title={`${t('chatsForPrefix')} ${selectedRepo}`}
+                    threads={repoThreads}
+                    activeChatId={activeChatId}
+                    formatTime={formatTime}
+                    onOpen={(thread) => setActiveChatId(thread.id)}
+                    emptyMessage={t('noChatsForRepo')}
+                    targetLanguageCode={selectedLanguageCode}
+                    messagesLabel={t('messagesLabel')}
+                  />
                 </div>
               ) : (
                 <p className="mt-5 rounded-xl border border-dashed border-slate-400/80 bg-slate-100/60 px-4 py-3 text-sm text-slate-700">
-                  Load a repository first to enable question answering.
+                  {t('loadRepoToQuery')}
                 </p>
               )}
             </article>
 
             {selectedRepo && activeChat ? (
               <article className="surface-card animate-rise" style={{ animationDelay: '220ms' }}>
-                <h3 className="text-lg font-semibold text-slate-900">3. Conversation</h3>
-                <p className="mt-1 text-xs text-slate-600">{activeChat.title}</p>
+                <h3 className="text-lg font-semibold text-slate-900">{t('conversationTitle')}</h3>
+                <TranslatedText
+                  text={activeChat.title}
+                  sourceLanguageCode={activeChat.languageCode || 'en-IN'}
+                  targetLanguageCode={selectedLanguageCode}
+                  as="p"
+                  className="mt-1 text-xs text-slate-600"
+                />
 
                 {activeChat.messages.length > 0 ? (
                   <div className="mt-4 space-y-3">
-                    {activeChat.messages.map((message) => {
-                      const isUser = message.role === 'user';
-                      const messageClasses = isUser
-                        ? 'ml-8 border-cyan-600 bg-cyan-50'
-                        : message.isError
-                          ? 'mr-8 border-red-300 bg-red-50'
-                          : 'mr-8 border-slate-200 bg-white';
-
-                      return (
-                        <div key={message.id} className={`rounded-xl border p-3 ${messageClasses}`}>
-                          <div className="flex items-center justify-between gap-2">
-                            <p className="text-xs font-semibold uppercase tracking-[0.16em] text-slate-600">
-                              {isUser ? 'You' : message.isError ? 'Assistant (error)' : 'Assistant'}
-                            </p>
-                            <p className="text-xs text-slate-500">{formatTime(message.createdAt)}</p>
-                          </div>
-
-                          <p className="mt-2 whitespace-pre-wrap text-sm leading-7 text-slate-800">{message.content}</p>
-
-                          {!isUser && message.confidence && !message.isError && (
-                            <div
-                              className={`mt-2 inline-flex items-center gap-2 rounded-full border px-2.5 py-1 text-xs font-semibold uppercase tracking-[0.1em] ${getConfidenceBadgeClass(
-                                message.confidence.level
-                              )}`}
-                            >
-                              Confidence {message.confidence.level} ({message.confidence.score}%)
-                            </div>
-                          )}
-
-                          {!isUser && message.model && (
-                            <p className="mt-2 text-xs uppercase tracking-[0.14em] text-slate-500">Model: {message.model}</p>
-                          )}
-
-                          {!isUser && message.retrievalDiagnostics && !message.isError && (
-                            <p className="mt-2 text-xs text-slate-600">
-                              Retrieval: {message.retrievalDiagnostics.rankedCount}/{message.retrievalDiagnostics.totalCandidates}
-                              {' '}
-                              ranked blocks
-                              {typeof message.retrievalDiagnostics.topScore === 'number'
-                                ? ` • top score ${message.retrievalDiagnostics.topScore.toFixed(2)}`
-                                : ''}
-                            </p>
-                          )}
-
-                          {!isUser && message.citations && message.citations.length > 0 && !message.isError && (
-                            <details className="mt-3 rounded-lg border border-slate-900/10 bg-slate-50 p-2">
-                              <summary className="cursor-pointer text-xs font-semibold uppercase tracking-[0.14em] text-slate-700">
-                                Top citations
-                              </summary>
-                              <div className="mt-2 space-y-2">
-                                {message.citations.map((citation) => (
-                                  <div key={`${message.id}_${citation.rank}`} className="rounded-md border border-slate-200 bg-white p-2">
-                                    <p className="text-xs font-semibold text-slate-800">
-                                      [{citation.rank}] {citation.title}
-                                    </p>
-                                    <p className="mt-1 text-xs text-slate-600">
-                                      kind={citation.kind} • score={citation.score.toFixed(2)}
-                                      {citation.path ? ` • ${citation.path}` : ''}
-                                    </p>
-                                    <pre className="mt-2 max-h-40 overflow-auto rounded bg-slate-950/90 p-2 text-xs text-slate-100">
-                                      {citation.preview}
-                                    </pre>
-                                  </div>
-                                ))}
-                              </div>
-                            </details>
-                          )}
-
-                          {!isUser && message.graphContext && !message.isError && (
-                            <details className="mt-3 rounded-lg border border-slate-900/10 bg-slate-50 p-2">
-                              <summary className="cursor-pointer text-xs font-semibold uppercase tracking-[0.14em] text-slate-700">
-                                Context used
-                              </summary>
-                              <pre className="mt-2 max-h-64 overflow-auto rounded bg-slate-950/90 p-3 text-xs text-slate-100">
-                                {message.graphContext}
-                              </pre>
-                            </details>
-                          )}
-                        </div>
-                      );
-                    })}
+                    {activeChat.messages.map((message) => (
+                      <ResponseRenderer
+                        key={message.id}
+                        message={message}
+                        formatTime={formatTime}
+                        getConfidenceBadgeClass={getConfidenceBadgeClass}
+                        targetLanguageCode={selectedLanguageCode}
+                        youLabel={t('youLabel')}
+                        assistantLabel={t('assistantLabel')}
+                        assistantErrorLabel={t('assistantErrorLabel')}
+                        confidenceLabel={t('confidenceLabel')}
+                        modelLabel={t('modelLabel')}
+                        retrievalLabel={t('retrievalLabel')}
+                        topScoreLabel={t('topScoreLabel')}
+                        topCitationsLabel={t('topCitationsLabel')}
+                        contextUsedLabel={t('contextUsedLabel')}
+                      />
+                    ))}
 
                     {isQuerying && (
                       <div className="mr-8 rounded-xl border border-amber-200 bg-amber-50 p-3">
-                        <p className="text-sm text-amber-800">Assistant is analyzing your question...</p>
+                        <p className="text-sm text-amber-800">{t('assistantThinking')}</p>
                       </div>
                     )}
                   </div>
                 ) : (
-                  <p className="mt-3 text-sm text-slate-700">No messages in this chat yet. Ask your first question.</p>
+                  <p className="mt-3 text-sm text-slate-700">{t('noMessagesYet')}</p>
                 )}
               </article>
             ) : (
               <article className="surface-card animate-rise" style={{ animationDelay: '220ms' }}>
-                <h3 className="text-lg font-semibold text-slate-900">Result panel</h3>
+                <h3 className="text-lg font-semibold text-slate-900">{t('resultPanel')}</h3>
                 <p className="mt-2 text-sm text-slate-700">
-                  Load a repository and start a chat to see your conversation history here.
+                  {t('resultPanelDescription')}
                 </p>
               </article>
             )}
@@ -1820,3 +1900,4 @@ export default function Home() {
     </main>
   );
 }
+

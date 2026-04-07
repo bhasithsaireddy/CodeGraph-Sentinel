@@ -1,4 +1,5 @@
 const { recordHttpRequest } = require('../services/metricsService');
+const logger = require('../utils/logger');
 
 function createRequestId() {
   return `req_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
@@ -27,7 +28,7 @@ function attachRequestContext(req, res, next) {
       ip: req.ip || null
     };
 
-    console.log(JSON.stringify(record));
+    logger.info('request_completed', record);
     recordHttpRequest({
       method: req.method,
       path: req.originalUrl,
